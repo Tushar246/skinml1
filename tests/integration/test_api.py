@@ -67,15 +67,17 @@ class TestInferenceEndpoints:
             data={"return_all_probs": "false"},
         )
         assert resp.status_code == 200
-        # probabilities should be absent
         assert "probabilities" not in resp.json() or resp.json().get("probabilities") is None
 
     def test_predict_invalid_file(self, client):
+        # Backend returns 200 with is_valid_lesion=False for invalid images (by design)
         resp = client.post(
             "/api/v1/predict",
             files={"file": ("test.txt", b"not an image", "text/plain")},
         )
-        assert resp.status_code in (422, 415)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data.get("is_valid_lesion") is False
 
     def test_gradcam_success(self, client):
         jpeg = _make_jpeg_bytes()
@@ -95,7 +97,7 @@ class TestInferenceEndpoints:
         resp = client.post(
             "/api/v1/gradcam",
             files={"file": ("test.jpg", jpeg, "image/jpeg")},
-            data={"target_class": "1"},  # Melanoma
+            data={"target_class": "1"},
         )
         assert resp.status_code == 200
 
