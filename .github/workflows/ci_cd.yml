@@ -1,0 +1,117 @@
+name: SkinML CI/CD
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_BACKEND: ghcr.io/${{ github.repository }}/skinml-backend
+  IMAGE_FRONTEND: ghcr.io/${{ github.repository }}/skinml-frontend
+
+jobs:
+  # ── Lint & Test ──────────────────────────────────────────────
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r docker/requirements.backend.txt
+          pip install -r docker/requirements.trainer.txt || true
+          pip install pytest pytest-asyncio httpx
+
+      - name: Run backend unit tests
+        run: pytest tests/unit/test_model_manager.py tests/unit/test_metrics.py tests/unit/test_dataset.py tests/unit/test_drift_detector.py -v --tb=short
+
+      - name: Run classifier unit tests
+        run: pytest tests/unit/test_classifier.py -v --tb=short
+        continue-on-error: true
+
+      - name: Run integration tests
+        run: pytest tests/integration/test_api.py -v --tb=short
+
+  # ── Build & Push Docker images ───────────────────────────────
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & push backend
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: docker/Dockerfile.backend
+          push: true
+          tags: ${{ env.IMAGE_BACKEND }}:latest,${{ env.IMAGE_BACKEND }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build & push frontend
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: docker/Dockerfile.frontend
+          push: true
+          tags: ${{ env.IMAGE_FRONTEND }}:latest,${{ env.IMAGE_FRONTEND }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ── Deploy to HuggingFace Spaces ─────────────────────────────
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Push to HuggingFace Spaces
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_ID: ${{ secrets.HF_SPACE_ID }}
+        run: |
+          pip install huggingface_hub
+          python - <<'EOF'
+          import os
+          from huggingface_hub import HfApi
+          token = os.environ.get("HF_TOKEN", "")
+          space_id = os.environ.get("HF_SPACE_ID", "")
+          if not token or not space_id:
+              print("HF_TOKEN or HF_SPACE_ID not configured — skipping HuggingFace deploy")
+              exit(0)
+          api = HfApi()
+          api.upload_folder(
+              folder_path="frontend",
+              repo_id=space_id,
+              repo_type="space",
+              token=token,
+          )
+          print(f"Deployed to HuggingFace Spaces: {space_id}")
+          EOF

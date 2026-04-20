@@ -1,0 +1,141 @@
+services:
+  # ── FastAPI Backend ──────────────────────────────────────────
+  backend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    container_name: skinml_backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app/backend
+      - model_store:/app/models
+      - ./mlflow_config:/app/mlflow_config
+    environment:
+      - MODEL_PATH=/app/models/mobilenetv3_best.pth
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - PROMETHEUS_PORT=8001
+      - LOG_LEVEL=info
+    depends_on:
+      - mlflow
+    networks:
+      - skinml_net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── Streamlit Frontend ───────────────────────────────────────
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+    container_name: skinml_frontend
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./frontend:/app/frontend
+    environment:
+      - BACKEND_URL=http://backend:8000
+    depends_on:
+      - backend
+    networks:
+      - skinml_net
+    restart: unless-stopped
+
+  # ── Model Trainer (run-once service) ────────────────────────
+  trainer:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.trainer
+    container_name: skinml_trainer
+    volumes:
+      - ./training:/app/training
+      - model_store:/app/models
+      - dataset_store:/app/data
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - CUDA_VISIBLE_DEVICES=0
+    depends_on:
+      - mlflow
+    networks:
+      - skinml_net
+    profiles:
+      - training
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+              options:
+                optional: "true"
+
+  # ── MLflow Tracking Server ───────────────────────────────────
+  mlflow:
+    image: python:3.10-slim
+    container_name: skinml_mlflow
+    command: >
+      bash -c "pip install mlflow boto3 -q &&
+               mlflow server
+               --backend-store-uri sqlite:///mlflow/mlflow.db
+               --default-artifact-root /mlflow/artifacts
+               --host 0.0.0.0
+               --port 5000"
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflow_data:/mlflow
+    networks:
+      - skinml_net
+    restart: unless-stopped
+
+  # ── Prometheus ───────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: skinml_prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+    networks:
+      - skinml_net
+    restart: unless-stopped
+
+  # ── Grafana ──────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:latest
+    container_name: skinml_grafana
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin123
+      - GF_USERS_ALLOW_SIGN_UP=false
+    depends_on:
+      - prometheus
+    networks:
+      - skinml_net
+    restart: unless-stopped
+
+volumes:
+  model_store:
+  dataset_store:
+  mlflow_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  skinml_net:
+    driver: bridge

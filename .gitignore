@@ -1,0 +1,64 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# Environment
+.env
+*.env.local
+
+# Model files (large binaries)
+models/*.pth
+models/*.pt
+models/checkpoints/
+
+# Data
+data/
+*.csv
+*.h5
+*.hdf5
+
+# Reports & artifacts
+reports/
+mlruns/
+mlflow/
+
+# Logs
+logs/
+*.log
+
+# Docker
+.docker/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Pytest
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Prometheus data
+prometheus_data/
+grafana_data/

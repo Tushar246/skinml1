@@ -1,0 +1,76 @@
+# SkinML Training Configuration
+# Edit this file to change hyperparameters without touching code
+
+model:
+  name: mobilenetv3_large        # mobilenetv3_large | mobilenetv3_small | resnet50 | efficientnet_b0
+  pretrained: true
+  num_classes: 7
+  freeze_backbone_epochs: 5      # Freeze backbone for first N epochs (warmup)
+  dropout: 0.3
+
+dataset:
+  root: data/HAM10000
+  image_size: 224
+  val_split: 0.15
+  test_split: 0.10
+  seed: 42
+  use_class_weights: true        # Handle HAM10000 class imbalance
+
+augmentation:
+  train:
+    random_horizontal_flip: 0.5
+    random_vertical_flip: 0.5
+    random_rotation: 20
+    color_jitter:
+      brightness: 0.2
+      contrast: 0.2
+      saturation: 0.2
+      hue: 0.1
+    random_erasing: 0.1
+  val:
+    # Only normalisation — no augmentation on val/test
+
+training:
+  batch_size: 32
+  num_epochs: 30
+  num_workers: 4
+  pin_memory: true
+  mixed_precision: true          # AMP (fp16) — set false if no GPU
+  gradient_clip: 1.0
+
+optimizer:
+  name: adamw
+  lr: 1.0e-4
+  weight_decay: 1.0e-5
+
+scheduler:
+  name: cosine_annealing_warm_restarts
+  T_0: 10
+  T_mult: 2
+  eta_min: 1.0e-6
+
+loss:
+  name: label_smoothing_cross_entropy
+  smoothing: 0.1
+
+callbacks:
+  early_stopping:
+    monitor: val_f1_macro
+    patience: 7
+    mode: max
+  model_checkpoint:
+    monitor: val_accuracy
+    save_top_k: 3
+    mode: max
+    dirpath: models/checkpoints
+
+mlflow:
+  tracking_uri: http://localhost:5000
+  experiment_name: skin_cancer_classification
+  log_model: true
+  log_artifacts: true
+
+output:
+  model_dir: models
+  best_model_name: mobilenetv3_best.pth
+  report_dir: reports
